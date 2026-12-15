@@ -51,6 +51,18 @@ Sincronize automaticamente seus arquivos de treino `.fit` (Google Drive) como ev
 
 ---
 
+## Módulo opcional: Importação histórica híbrida (`extras/ArchiveCsvImport.gs`)
+
+Se você possui um histórico antigo (centenas ou milhares de treinos) vindo de um **export oficial de conta do Strava®** (`activities.csv` + pasta `activities/` contendo arquivos `.fit.gz`, `.tcx.gz` e `.gpx`), pode importá-lo sem duplicar o que já existe na agenda:
+
+1. No mesmo projeto `fit2cal` no Apps Script, adicione um 5º arquivo chamado `ArchiveCsvImport.gs` com o conteúdo de [`extras/ArchiveCsvImport.gs`](extras/ArchiveCsvImport.gs).
+2. Suba o `activities.csv` (e, opcionalmente, a pasta `activities/` com os arquivos `.fit.gz`, `.tcx.gz` e `.gpx`) para o Google Drive e preencha `CSV_FILE_ID` e `ACTIVITIES_FOLDER_ID` em `ARCHIVE_IMPORT_CONFIG`.
+3. Execute **`previewArchiveDiff()`** para conferir no Log quantos treinos já existem no calendário (por ID exato ou janela de ±5 min + pista de treino) e quantos novos eventos serão criados.
+4. Execute **`runArchiveBackfill()`** uma única vez: o importador cria lotes cadenciados (padrão: 35 eventos a cada 10 min, com pausa e backoff exponencial contra o filtro anti-spam do Google Calendar), anexa o arquivo original correspondente (`fit.gz`, `tcx.gz` ou `gpx`) e extrai o local inicial do GPS quando disponível.
+5. **Reversibilidade:** todos os eventos criados recebem `fit2calSource='archive_csv'`; se precisar desfazer, **`rollbackArchiveImport()`** remove apenas esse lote sem afetar seus compromissos pessoais nem os treinos sincronizados pelo fluxo principal `.fit`.
+
+---
+
 ## Testes locais (Node.js)
 
 Os mesmos arquivos `.gs` podem ser testados localmente com Node.js (sem dependências npm):
@@ -65,7 +77,7 @@ node tests/run-tests.js
 
 - **Zero coleta de dados:** o código roda integralmente na sua conta Google. Nenhum dado é enviado a servidores de terceiros. Coordenadas GPS brutas nunca são gravadas na descrição do evento.
 - **Projeto independente:** desenvolvido de forma independente, sem vínculo institucional com qualquer órgão público ou fabricante de dispositivos.
-- **Marcas e formato `.FIT`:** o formato e protocolo `.FIT` (Flexible and Interoperable Data Transfer) é tecnologia proprietária da Garmin International, Inc. (Garmin Ltd. ou suas subsidiárias). Garmin®, ANT+®, Amazfit® e Zepp® (Zepp Health Corporation), COROS®, Polar®, Suunto®, Google Drive™, Google Calendar™ e Google Workspace™ (Google LLC) são marcas registradas de seus respectivos proprietários, mencionadas apenas de forma nominativa para descrever compatibilidade técnica.
+- **Marcas e formato `.FIT`:** o formato e protocolo `.FIT` (Flexible and Interoperable Data Transfer) é tecnologia proprietária da Garmin International, Inc. (Garmin Ltd. ou suas subsidiárias). Garmin®, ANT+®, Amazfit® e Zepp® (Zepp Health Corporation), COROS®, Polar®, Suunto®, Strava® (Strava, Inc.), Google Drive™, Google Calendar™ e Google Workspace™ (Google LLC) são marcas registradas de seus respectivos proprietários, mencionadas apenas de forma nominativa para descrever compatibilidade técnica com arquivos exportados pelo usuário.
 
 ## Licença
 

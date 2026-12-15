@@ -20,6 +20,16 @@ const {
   buildEventDescription,
   resolveWorkoutLocation
 } = require('../src/Formatter.gs');
+const {
+  parseArchiveDate,
+  parseStravaActivitiesCsv,
+  archiveRowToSummary,
+  extractStartCoordsFromGpxText,
+  extractStartCoordsFromTcxText,
+  resolveArchiveMimeType,
+  findMatchingCalendarEvent,
+  buildArchiveEventDescription
+} = require('../extras/ArchiveCsvImport.gs');
 
 const FIT_EPOCH_MS = Date.UTC(1989, 11, 31, 0, 0, 0);
 
@@ -374,6 +384,76 @@ test('Smart location resolution (geofence, area privacy mode, cache, indoor fall
     mockDeps
   );
   assert.strictEqual(indoorLoc, 'Academia Exemplo');
+});
+
+// 7. Strava CSV (EN with duplicate Distance columns + PT-BR with comma decimals & localized dates)
+test('Archive CSV parser (EN + PT-BR, duplicate Distance cols, fit.gz / tcx.gz / gpx)', () => {
+  const enCsv = [
+    'Activity ID,Activity Date,Activity Name,Activity Type,Activity Description,Elapsed Time,Distance,Moving Time,Distance,Max Heart Rate,Average Heart Rate,Elevation Gain,Calories,Filename',
+    '1001,"Oct 12, 2021, 9:15:32 AM","Morning Run",Run,"Easy pace",2820,8.21,2760,8210.5,172,150,45,580,activities/1001.fit.gz',
+    '1002,"Nov 3, 2021, 10:00:00 PM","Evening Ride",Ride,"",3700,25.4,3600,25400,168,141,190,710,activities/1002.tcx.gz'
+  ].join('\n');
+
+  const enActs = parseStravaActivitiesCsv(enCsv, true);
+  assert.strictEqual(enActs.length, 2);
+  assert.strictEqual(enActs[0].activityId, '1001');
+  assert.strictEqual(enActs[0].startTime.toISOString(), '2021-10-12T09:15:32.000Z');
+  assert(Math.abs(enActs[0].distanceKm - 8.2105) < 0.01);
+  assert.strictEqual(enActs[0].rawFilename, 'activities/1001.fit.gz');
+  assert.strictEqual(enActs[1].startTime.toISOString(), '2021-11-03T22:00:00.000Z');
+
+  const ptCsv = [
+    'ID da atividade,Data da atividade,Nome da atividade,Tipo de atividade,Tempo decorrido,Distância,Tempo de movimentação,Frequência cardíaca média,Calorias,Nome do arquivo',
+    '2001,"15 de out. de 2022, 11:30:00","Treino A - Superiores",Treino com peso,3120,0,3120,126,350,',
+    '2002,"20 de mai. de 2023, 08:05:10","Corrida na Orla",Corrida,2580,"8,20",2520,152,540,activities/2002.gpx'
+  ].join('\n');
+
+  const ptActs = parseStravaActivitiesCsv(ptCsv, true);
+  assert.strictEqual(ptActs.length, 2);
+  assert.strictEqual(ptActs[0].startTime.toISOString(), '2022-10-15T11:30:00.000Z');
+  const sStrength = archiveRowToSummary(ptActs[0], null);
+  const aStrength = classifyWorkoutActivity(sStrength);
+  assert.strictEqual(buildEventTitle(sStrength, aStrength, 'pt-BR'), '🏋️ Musculação · 52 min');
+
+  const sRun = archiveRowToSummary(ptActs[1], { lat: -3.7275, lon: -38.4912 });
+  const aRun = classifyWorkoutActivity(sRun);
+  assert.strictEqual(buildEventTitle(sRun, aRun, 'pt-BR'), '🏃‍♂️ Corrida · 8,2 km (42 min)');
+  const desc = buildArchiveEventDescription(sRun, aRun, ptActs[1], null, 'Meireles, Fortaleza - CE', { LANGUAGE: 'pt-BR' }, { INCLUDE_ACTIVITY_URL: true });
+  assert(desc.includes('https://www.strava.com/activities/2002'));
+  assert(desc.includes('Título original: Corrida na Orla'));
+});
+
+// 8. GPX & TCX GPS extraction + MIME types
+test('GPX & TCX start coordinate extraction and MIME types', () => {
+  const gpx = '<gpx><trk><trkseg><trkpt lat="-3.72751" lon="-38.49123"><ele>5</ele></trkpt></trkseg></trk></gpx>';
+  const gpxCoords = extractStartCoordsFromGpxText(gpx);
+  assert(gpxCoords && Math.abs(gpxCoords.lat + 3.72751) < 1e-5 && Math.abs(gpxCoords.lon + 38.49123) < 1e-5);
+
+  const tcx = '<TrainingCenterDatabase><Activities><Activity><Lap><Track><Trackpoint><Position><LatitudeDegrees>-3.74502</LatitudeDegrees><LongitudeDegrees>-38.48351</LongitudeDegrees></Position></Trackpoint></Track></Lap></Activity></Activities></TrainingCenterDatabase>';
+  const tcxCoords = extractStartCoordsFromTcxText(tcx);
+  assert(tcxCoords && Math.abs(tcxCoords.lat + 3.74502) < 1e-5 && Math.abs(tcxCoords.lon + 38.48351) < 1e-5);
+
+  assert.strictEqual(resolveArchiveMimeType('123.fit.gz'), 'application/gzip');
+  assert.strictEqual(resolveArchiveMimeType('123.tcx.gz'), 'application/gzip');
+  assert.strictEqual(resolveArchiveMimeType('123.gpx'), 'application/gpx+xml');
+});
+
+// 9. Deduplication against existing Calendar events (exact ID, heuristic workout, non-workout safe)
+test('Deduplication protects against duplicates without skipping regular meetings', () => {
+  const t0 = new Date('2024-06-10T09:00:00Z');
+  const existing = [
+    { startMs: t0.getTime() + 60 * 1000, endMs: t0.getTime() + 46 * 60 * 1000, summary: 'Corrida Matinal', description: 'via Zapier Strava', stravaActivityId: '', fitFileId: '' },
+    { startMs: new Date('2024-06-11T10:00:00Z').getTime(), endMs: new Date('2024-06-11T11:30:00Z').getTime(), summary: 'Consulta dentista', description: '', stravaActivityId: '', fitFileId: '' }
+  ];
+
+  // Should match existing Zapier workout within +/- 5 min
+  const dup = findMatchingCalendarEvent({ activityId: '501', startTime: t0, elapsedSec: 2700, movingSec: 2700 }, existing, { DEDUP_WINDOW_MINUTES: 5, DEDUP_REQUIRE_WORKOUT_HINT: true });
+  assert.strictEqual(dup.matched, true);
+  assert.strictEqual(dup.reason, 'heuristic');
+
+  // Should NOT match a 90-min dentist appointment when workout is 30 min with no workout hint
+  const nonDup = findMatchingCalendarEvent({ activityId: '502', startTime: new Date('2024-06-11T10:01:00Z'), elapsedSec: 1800, movingSec: 1800 }, existing, { DEDUP_WINDOW_MINUTES: 5, DEDUP_REQUIRE_WORKOUT_HINT: true });
+  assert.strictEqual(nonDup.matched, false);
 });
 
 console.log('\nAll ' + passed + ' tests passed!');
