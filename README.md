@@ -63,6 +63,17 @@ Se você possui um histórico antigo (centenas ou milhares de treinos) vindo de 
 
 ---
 
+## Módulo opcional: Exportar consistência anual para GitHub Gist (`extras/ExportHeatmapGist.gs`)
+
+Alimenta automaticamente um **GitHub Gist público** com o arquivo `workouts.json` anônimo compatível com o widget **[workout-heatmap](https://github.com/luthiano/workout-heatmap)** (estilo calendário de contribuições do GitHub):
+
+1. No mesmo projeto `fit2cal` no Apps Script, adicione o arquivo `ExportHeatmapGist.gs` com o conteúdo de [`extras/ExportHeatmapGist.gs`](extras/ExportHeatmapGist.gs).
+2. Crie um **Personal Access Token** no GitHub com permissão restrita apenas a **Gists** e salve-o em *Configurações do projeto > Propriedades do script* com a chave `HEATMAP_GITHUB_TOKEN`.
+3. Execute **`previewHeatmapExport()`** para confirmar no Log que apenas treinos gerados pelo `fit2cal` são agregados (compromissos pessoais da agenda são 100% ignorados) e que nenhum dado de GPS, endereço, horário exato ou FC é incluído.
+4. Execute **`exportHeatmapToGist()`** para criar (ou atualizar) o Gist público `workouts.json`, copie o `GIST_ID` retornado para `HEATMAP_EXPORT_CONFIG.GIST_ID` e rode **`setupHeatmapDailyTrigger()`** uma única vez para atualização diária automática.
+
+---
+
 ## Testes locais (Node.js)
 
 Os mesmos arquivos `.gs` podem ser testados localmente com Node.js (sem dependências npm):
