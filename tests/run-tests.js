@@ -41,19 +41,15 @@ function degToSemicircles(deg) {
   return Math.round((deg * 2147483648) / 180);
 }
 
-/**
- * Minimal FIT binary builder for unit testing synthetic workouts (outdoor & indoor).
- */
 function buildSyntheticFit(opts) {
   const chunks = [];
-  const pushBytes = (arr) => chunks.push(Uint8Array.from(arr));
 
   const pushDef = (localNum, globalMsgNum, fields) => {
     const buf = new ArrayBuffer(6 + fields.length * 3);
     const view = new DataView(buf);
     view.setUint8(0, 0x40 | (localNum & 0x0f));
     view.setUint8(1, 0);
-    view.setUint8(2, 0); // little-endian
+    view.setUint8(2, 0);
     view.setUint16(3, globalMsgNum, true);
     view.setUint8(5, fields.length);
     fields.forEach((f, idx) => {
@@ -87,7 +83,6 @@ function buildSyntheticFit(opts) {
     chunks.push(new Uint8Array(buf));
   };
 
-  // file_id (#0)
   const fileIdFields = [
     { name: 'type', num: 0, size: 1, baseType: 0x00 },
     { name: 'manufacturer', num: 1, size: 2, baseType: 0x84 },
@@ -100,7 +95,6 @@ function buildSyntheticFit(opts) {
     time_created: toFitTimestamp(opts.startTime)
   });
 
-  // optional sport (#12)
   if (opts.customSportName) {
     const sportFields = [
       { name: 'sport', num: 0, size: 1, baseType: 0x00 },
@@ -115,7 +109,6 @@ function buildSyntheticFit(opts) {
     });
   }
 
-  // session (#18)
   const sessFields = [
     { name: 'timestamp', num: 253, size: 4, baseType: 0x86 },
     { name: 'start_time', num: 2, size: 4, baseType: 0x86 },
@@ -154,7 +147,6 @@ function buildSyntheticFit(opts) {
     num_active_lengths: opts.numActiveLengths || 0
   });
 
-  // Concatenate data messages
   const dataSize = chunks.reduce((acc, c) => acc + c.length, 0);
   const full = new Uint8Array(14 + dataSize + 2);
   const view = new DataView(full.buffer);
@@ -177,6 +169,14 @@ function buildSyntheticFit(opts) {
   return full;
 }
 
+const {
+  isFit2calManagedEvent,
+  inferCanonicalSportFromFit2calTitle,
+  extractWorkoutMinutes,
+  extractWorkoutKm,
+  aggregateCalendarEventsToHeatmap
+} = require('../extras/ExportHeatmapGist.gs');
+
 let passed = 0;
 function test(name, fn) {
   fn();
@@ -184,7 +184,6 @@ function test(name, fn) {
   console.log('PASS:', name);
 }
 
-// 1. Outdoor 8km .fit test (uses real sample-run-8km.fit if sibling repo exists, else synthetic outdoor run)
 test('Outdoor 8km .fit file (Apps Script signed bytes)', () => {
   const samplePath = path.resolve(__dirname, '../../free-fit-viewer/assets/sample-run-8km.fit');
   const rawBytes = fs.existsSync(samplePath)
@@ -218,7 +217,6 @@ test('Outdoor 8km .fit file (Apps Script signed bytes)', () => {
   assert(title.includes('km ('), 'Title should contain distance and duration: ' + title);
 });
 
-// 2. Indoor strength training (no GPS, no distance, Amazfit/Zepp style)
 test('Indoor strength training .fit (no GPS, no distance)', () => {
   const bytes = buildSyntheticFit({
     startTime: new Date('2026-12-10T10:00:00Z'),
@@ -252,7 +250,6 @@ test('Indoor strength training .fit (no GPS, no distance)', () => {
   assert(!desc.includes('Distância:'), 'Strength training with 0 distance should omit distance');
 });
 
-// 3. Indoor treadmill run (distance without GPS)
 test('Indoor treadmill run .fit (distance without GPS)', () => {
   const bytes = buildSyntheticFit({
     startTime: new Date('2026-12-11T09:30:00Z'),
@@ -275,7 +272,6 @@ test('Indoor treadmill run .fit (distance without GPS)', () => {
   assert.strictEqual(title, '🏃‍♂️ Corrida (Esteira) · 5,0 km (30 min)');
 });
 
-// 4. Outdoor cycling with GPS
 test('Outdoor cycling .fit (GPS + speed km/h)', () => {
   const bytes = buildSyntheticFit({
     startTime: new Date('2026-12-12T08:00:00Z'),
@@ -303,7 +299,6 @@ test('Outdoor cycling .fit (GPS + speed km/h)', () => {
   assert(desc.includes('Local: Meireles, Fortaleza - CE'));
 });
 
-// 5. Pool swimming (pool_length * num_active_lengths)
 test('Pool swimming .fit (meters & /100m pace)', () => {
   const bytes = buildSyntheticFit({
     startTime: new Date('2026-12-13T07:00:00Z'),
@@ -324,12 +319,10 @@ test('Pool swimming .fit (meters & /100m pace)', () => {
   assert(title.startsWith('🏊 Natação (Piscina) · 1') && title.includes('500 m (35 min)'), 'Got: ' + title);
 });
 
-// 6. Location resolution: geofence, cache, area vs full vs off, indoor default
 test('Smart location resolution (geofence, area privacy mode, cache, indoor fallback)', () => {
   const sampleSummary = { hasGps: true, startLat: -3.7275, startLon: -38.4912 };
   const runAct = { key: 'running', isIndoor: false };
 
-  // Geofence hit -> 0 geocode calls
   let geocodeCalls = 0;
   const mockDeps = {
     cache: {},
@@ -359,7 +352,6 @@ test('Smart location resolution (geofence, area privacy mode, cache, indoor fall
   assert.strictEqual(geoHit, 'Orla Beira-Mar, Fortaleza - CE');
   assert.strictEqual(geocodeCalls, 0);
 
-  // Area mode (privacy-friendly: no house number) + cache reuse
   const areaLoc1 = resolveWorkoutLocation(sampleSummary, runAct, { LOCATION_MODE: 'area', NAMED_PLACES: [] }, mockDeps);
   assert.strictEqual(areaLoc1, 'Meireles, Fortaleza - CE');
   assert.strictEqual(geocodeCalls, 1);
@@ -368,15 +360,12 @@ test('Smart location resolution (geofence, area privacy mode, cache, indoor fall
   assert.strictEqual(areaLoc2, 'Meireles, Fortaleza - CE');
   assert.strictEqual(geocodeCalls, 1, 'Second lookup on same grid cell must hit cache');
 
-  // Full mode
   const fullLoc = resolveWorkoutLocation(sampleSummary, runAct, { LOCATION_MODE: 'full', NAMED_PLACES: [] }, mockDeps);
   assert(fullLoc.includes('Av. Beira Mar, 2500'));
 
-  // Off mode
   const offLoc = resolveWorkoutLocation(sampleSummary, runAct, { LOCATION_MODE: 'off', NAMED_PLACES: [] }, mockDeps);
   assert.strictEqual(offLoc, '');
 
-  // Indoor fallback
   const indoorLoc = resolveWorkoutLocation(
     { hasGps: false, startLat: null, startLon: null },
     { key: 'strength', isIndoor: true },
@@ -386,7 +375,6 @@ test('Smart location resolution (geofence, area privacy mode, cache, indoor fall
   assert.strictEqual(indoorLoc, 'Academia Exemplo');
 });
 
-// 7. Strava CSV (EN with duplicate Distance columns + PT-BR with comma decimals & localized dates)
 test('Archive CSV parser (EN + PT-BR, duplicate Distance cols, fit.gz / tcx.gz / gpx)', () => {
   const enCsv = [
     'Activity ID,Activity Date,Activity Name,Activity Type,Activity Description,Elapsed Time,Distance,Moving Time,Distance,Max Heart Rate,Average Heart Rate,Elevation Gain,Calories,Filename',
@@ -423,7 +411,6 @@ test('Archive CSV parser (EN + PT-BR, duplicate Distance cols, fit.gz / tcx.gz /
   assert(desc.includes('Título original: Corrida na Orla'));
 });
 
-// 8. GPX & TCX GPS extraction + MIME types
 test('GPX & TCX start coordinate extraction and MIME types', () => {
   const gpx = '<gpx><trk><trkseg><trkpt lat="-3.72751" lon="-38.49123"><ele>5</ele></trkpt></trkseg></trk></gpx>';
   const gpxCoords = extractStartCoordsFromGpxText(gpx);
@@ -438,7 +425,6 @@ test('GPX & TCX start coordinate extraction and MIME types', () => {
   assert.strictEqual(resolveArchiveMimeType('123.gpx'), 'application/gpx+xml');
 });
 
-// 9. Deduplication against existing Calendar events (exact ID, heuristic workout, non-workout safe)
 test('Deduplication protects against duplicates without skipping regular meetings', () => {
   const t0 = new Date('2024-06-10T09:00:00Z');
   const existing = [
@@ -446,14 +432,69 @@ test('Deduplication protects against duplicates without skipping regular meeting
     { startMs: new Date('2024-06-11T10:00:00Z').getTime(), endMs: new Date('2024-06-11T11:30:00Z').getTime(), summary: 'Consulta dentista', description: '', stravaActivityId: '', fitFileId: '' }
   ];
 
-  // Should match existing Zapier workout within +/- 5 min
   const dup = findMatchingCalendarEvent({ activityId: '501', startTime: t0, elapsedSec: 2700, movingSec: 2700 }, existing, { DEDUP_WINDOW_MINUTES: 5, DEDUP_REQUIRE_WORKOUT_HINT: true });
   assert.strictEqual(dup.matched, true);
   assert.strictEqual(dup.reason, 'heuristic');
 
-  // Should NOT match a 90-min dentist appointment when workout is 30 min with no workout hint
   const nonDup = findMatchingCalendarEvent({ activityId: '502', startTime: new Date('2024-06-11T10:01:00Z'), elapsedSec: 1800, movingSec: 1800 }, existing, { DEDUP_WINDOW_MINUTES: 5, DEDUP_REQUIRE_WORKOUT_HINT: true });
   assert.strictEqual(nonDup.matched, false);
+});
+
+test('ExportHeatmapGist ignores personal events and aggregates fit2cal workouts anonymously', () => {
+  const events = [
+    {
+      summary: 'Consulta médica particular',
+      start: { dateTime: '2026-12-15T14:00:00-03:00' },
+      end: { dateTime: '2026-12-15T15:00:00-03:00' }
+    },
+    {
+      summary: '🏃‍♂️ Corrida · 8,2 km (47 min)',
+      start: { dateTime: '2026-12-15T06:00:00-03:00' },
+      end: { dateTime: '2026-12-15T06:47:00-03:00' },
+      location: 'Meireles, Fortaleza - CE',
+      extendedProperties: { private: { fitFileId: 'drive-1', fit2calVersion: '0.1.0' } }
+    },
+    {
+      summary: '🏋️ Musculação · 52 min',
+      start: { dateTime: '2026-12-15T18:10:00-03:00' },
+      end: { dateTime: '2026-12-15T19:02:00-03:00' },
+      extendedProperties: { private: { fit2calSource: 'archive_csv', stravaActivityId: '991' } }
+    },
+    {
+      summary: '🏊 Natação (Piscina) · 1.500 m (1h 05min)',
+      start: { dateTime: '2026-12-16T07:00:00-03:00' },
+      end: { dateTime: '2026-12-16T08:05:00-03:00' },
+      extendedProperties: { private: { fitFileId: 'drive-2', fit2calVersion: '0.1.0' } }
+    }
+  ];
+
+  assert.strictEqual(isFit2calManagedEvent(events[0]), false);
+  assert.strictEqual(isFit2calManagedEvent(events[1]), true);
+  assert.strictEqual(inferCanonicalSportFromFit2calTitle(events[1].summary), 'run');
+  assert.strictEqual(inferCanonicalSportFromFit2calTitle(events[2].summary), 'strength');
+  assert.strictEqual(inferCanonicalSportFromFit2calTitle(events[3].summary), 'swim');
+  assert.strictEqual(extractWorkoutMinutes(events[3]), 65);
+  assert.strictEqual(extractWorkoutKm(events[3]), 1.5);
+
+  const res = aggregateCalendarEventsToHeatmap(events, {
+    TIMEZONE: 'America/Fortaleza',
+    now: new Date('2026-12-16T12:00:00Z')
+  });
+
+  assert.strictEqual(res.includedEvents, 3);
+  assert.strictEqual(res.ignoredEvents, 1);
+  assert.strictEqual(res.payload.days['2026-12-15'].count, 2);
+  assert.strictEqual(res.payload.days['2026-12-15'].minutes, 99);
+  assert.strictEqual(res.payload.days['2026-12-15'].km, 8.2);
+  assert.deepStrictEqual(res.payload.days['2026-12-15'].types, ['run', 'strength']);
+  assert.strictEqual(res.payload.days['2026-12-15'].byType.strength.km, 0);
+  assert.strictEqual(res.payload.days['2026-12-16'].minutes, 65);
+  assert.strictEqual(res.payload.days['2026-12-16'].km, 1.5);
+
+  const rawJson = JSON.stringify(res.payload);
+  assert(!rawJson.includes('Consulta'));
+  assert(!rawJson.includes('Meireles'));
+  assert(!rawJson.includes('06:00'));
 });
 
 console.log('\nAll ' + passed + ' tests passed!');
